@@ -23,7 +23,8 @@ export const env = {
   port: Number(process.env.PORT || 6700),
   nodeEnv: process.env.NODE_ENV || 'development',
   clientUrl:
-    process.env.CLIENT_URL || 'http://localhost:5412,https://software-lake-alpha.vercel.app',
+    process.env.CLIENT_URL ||
+    'http://localhost:5412,https://software.stackvil.com,https://software-lake-alpha.vercel.app',
   mongodbUri: process.env.MONGODB_URI || '',
   useEmbeddedMongo: process.env.USE_EMBEDDED_MONGO === 'true',
   jwtSecret: process.env.JWT_SECRET || 'software-hub-dev-secret-change-in-production',
