@@ -7,6 +7,7 @@ import {
   HeadObjectCommand,
   DeleteObjectCommand,
 } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 export class S3StorageAdapter {
   constructor(s3Config) {
@@ -99,6 +100,44 @@ export class S3StorageAdapter {
         Key: cleanKey,
       })
     );
+  }
+
+  async getPresignedUploadUrl(destKey, contentType = 'application/octet-stream', expiresIn = 900) {
+    const cleanKey = destKey.replace(/\\/g, '/').replace(/^\/+/, '');
+    const command = new PutObjectCommand({
+      Bucket: this.bucket,
+      Key: cleanKey,
+      ContentType: contentType || 'application/octet-stream',
+    });
+    const uploadUrl = await getSignedUrl(this.client, command, { expiresIn });
+    return { uploadUrl, storageKey: cleanKey, storageProvider: this.provider };
+  }
+
+  async getPresignedDownloadUrl(storageKey, downloadFilename = null, expiresIn = 900) {
+    const cleanKey = storageKey.replace(/\\/g, '/').replace(/^\/+/, '');
+    const params = {
+      Bucket: this.bucket,
+      Key: cleanKey,
+    };
+    if (downloadFilename) {
+      params.ResponseContentDisposition = `attachment; filename="${downloadFilename}"`;
+    }
+    const command = new GetObjectCommand(params);
+    return getSignedUrl(this.client, command, { expiresIn });
+  }
+
+  async headObject(storageKey) {
+    const cleanKey = storageKey.replace(/\\/g, '/').replace(/^\/+/, '');
+    const head = await this.client.send(
+      new HeadObjectCommand({
+        Bucket: this.bucket,
+        Key: cleanKey,
+      })
+    );
+    return {
+      sizeBytes: head.ContentLength ?? null,
+      contentType: head.ContentType ?? null,
+    };
   }
 
   async getStorageStats() {

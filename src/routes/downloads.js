@@ -44,10 +44,16 @@ async function recordDownload(req, softwareId, version) {
 async function streamVersionDownload(req, res, next, version, softwareId) {
   try {
     const storage = getStorageAdapter(version.file.storageProvider);
+    const filename = sanitizeDownloadFilename(version.file.originalName);
+
+    if (typeof storage.getPresignedDownloadUrl === 'function') {
+      await recordDownload(req, softwareId, version);
+      const signedUrl = await storage.getPresignedDownloadUrl(version.file.storageKey, filename, 900);
+      return res.redirect(302, signedUrl);
+    }
+
     const rangeHeader = req.headers.range || null;
     const fileStreamData = await storage.getFileStream(version.file.storageKey, rangeHeader);
-
-    const filename = sanitizeDownloadFilename(version.file.originalName);
     res.setHeader('Content-Type', version.file.mimeType || 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.setHeader('Accept-Ranges', 'bytes');

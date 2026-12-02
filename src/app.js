@@ -12,6 +12,7 @@ import categoriesRoutes from './routes/categories.js';
 import softwareRoutes from './routes/software.js';
 import downloadsRoutes from './routes/downloads.js';
 import statsRoutes from './routes/stats.js';
+import storageRoutes from './routes/storage.js';
 
 export function createApp(options = {}) {
   const { onRequestInit = null, getInitError = null } = options;
@@ -35,6 +36,14 @@ export function createApp(options = {}) {
         }
         if (allowedOrigins.includes(origin)) {
           return callback(null, true);
+        }
+        try {
+          const { hostname, protocol } = new URL(origin);
+          if (protocol === 'https:' && (hostname === 'stackvil.com' || hostname.endsWith('.stackvil.com'))) {
+            return callback(null, true);
+          }
+        } catch {
+          // Ignore malformed origin
         }
         return callback(new Error(`CORS origin not allowed: ${origin}`));
       },
@@ -82,6 +91,7 @@ export function createApp(options = {}) {
   app.use('/api/software', softwareRoutes);
   app.use('/api/downloads', downloadsRoutes);
   app.use('/api/stats', statsRoutes);
+  app.use('/api/storage', storageRoutes);
 
   // Optionally serve built frontend when running monolithically
   const frontendDist = path.join(env.repoRoot, 'frontend', 'dist');

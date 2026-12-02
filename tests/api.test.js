@@ -226,6 +226,17 @@ describe('Software Hub API Integration Tests', () => {
     assert.equal(adminDetail.body.versions.length, 2);
   });
 
+  it('returns multipart mode from storage presign endpoint when using local storage', async () => {
+    await request(app).post('/api/storage/presign-upload').send({ filename: 'app.apk' }).expect(401);
+
+    const res = await request(app)
+      .post('/api/storage/presign-upload')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ filename: 'app.apk', kind: 'release' })
+      .expect(200);
+    assert.equal(res.body.mode, 'multipart');
+  });
+
   it('deletes software and removes stored binary files cleanly', async () => {
     await request(app)
       .delete(`/api/software/${createdSoftwareId}`)

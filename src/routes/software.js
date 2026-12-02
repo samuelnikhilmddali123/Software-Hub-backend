@@ -87,6 +87,51 @@ async function saveReleaseBinary(binaryFile, softwareSlug, versionNumber) {
   };
 }
 
+function parseJsonObject(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  try {
+    const parsed = JSON.parse(String(raw));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolvePreuploadedMeta(raw, expectedPrefix) {
+  const data = parseJsonObject(raw);
+  if (!data || !data.storageKey) return null;
+
+  const cleanKey = String(data.storageKey).replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!cleanKey.startsWith(expectedPrefix) || cleanKey.includes('..')) {
+    const err = new Error('Invalid pre-uploaded storage key.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const provider = String(data.storageProvider || 's3').toLowerCase();
+  const storage = getStorageAdapter(provider);
+  let verifiedSize = Number(data.sizeBytes || 0);
+  if (typeof storage.headObject === 'function') {
+    const head = await storage.headObject(cleanKey);
+    if (head.sizeBytes !== null) {
+      verifiedSize = head.sizeBytes;
+    }
+  }
+
+  const originalName = String(data.originalName || path.basename(cleanKey));
+  const ext = path.extname(originalName).toLowerCase();
+  return {
+    storageKey: cleanKey,
+    storageProvider: provider,
+    originalName,
+    mimeType: String(data.mimeType || 'application/octet-stream'),
+    extension: ext.replace(/^\./, '').toUpperCase(),
+    sizeBytes: verifiedSize,
+    sha256: String(data.sha256 || '').slice(0, 128),
+  };
+}
+
 // Public & Admin listing
 router.get('/', optionalAdmin, async (req, res, next) => {
   try {
@@ -147,6 +192,12 @@ router.get('/:slugOrId/logo', async (req, res, next) => {
     }
 
     const storage = getStorageAdapter(software.logo.storageProvider);
+    if (typeof storage.getPresignedDownloadUrl === 'function') {
+      const signedUrl = await storage.getPresignedDownloadUrl(software.logo.storageKey, null, 300);
+      res.setHeader('Cache-Control', 'private, max-age=240');
+      return res.redirect(302, signedUrl);
+    }
+
     const { stream, contentLength } = await storage.getFileStream(software.logo.storageKey);
 
     res.setHeader('Content-Type', software.logo.mimeType || 'image/png');
@@ -212,15 +263,21 @@ router.post('/', requireAdmin, uploadSoftwareFiles, async (req, res, next) => {
 
     const binaryFile = req.files?.file?.[0] || null;
     const logoFile = req.files?.logo?.[0] || null;
+    const preuploadedFile = !binaryFile
+      ? await resolvePreuploadedMeta(req.body.uploadedFile, 'releases/')
+      : null;
+    const preuploadedLogo = !logoFile
+      ? await resolvePreuploadedMeta(req.body.uploadedLogo, 'logos/')
+      : null;
     const versionNumber = String(req.body.versionNumber || '').trim();
 
-    if (binaryFile && !versionNumber) {
+    if ((binaryFile || preuploadedFile) && !versionNumber) {
       await cleanupUploadedTempFiles(req);
       return res.status(400).json({ error: 'Version number is required when uploading an installation file.' });
     }
 
     const slug = await generateUniqueSlug(Software, name);
-    let logoMeta = null;
+    let logoMeta = preuploadedLogo || null;
     if (logoFile) {
       logoMeta = await saveLogoFile(logoFile, slug);
     }
@@ -234,8 +291,10 @@ router.post('/', requireAdmin, uploadSoftwareFiles, async (req, res, next) => {
       logo: logoMeta,
     });
 
-    if (binaryFile) {
-      const fileMeta = await saveReleaseBinary(binaryFile, slug, versionNumber);
+    if (binaryFile || preuploadedFile) {
+      const fileMeta = binaryFile
+        ? await saveReleaseBinary(binaryFile, slug, versionNumber)
+        : preuploadedFile;
       const versionPlatforms = parsePlatforms(req.body.versionPlatforms, platforms);
       const releaseNotes = String(req.body.releaseNotes || '').trim();
 
@@ -308,12 +367,16 @@ router.put('/:id', requireAdmin, uploadSoftwareFiles, async (req, res, next) => 
     }
 
     const logoFile = req.files?.logo?.[0] || null;
-    if (logoFile) {
+    const preuploadedLogo = !logoFile
+      ? await resolvePreuploadedMeta(req.body.uploadedLogo, 'logos/')
+      : null;
+
+    if (logoFile || preuploadedLogo) {
       if (software.logo?.storageKey) {
         const prevStorage = getStorageAdapter(software.logo.storageProvider);
         await prevStorage.deleteFile(software.logo.storageKey).catch(() => {});
       }
-      software.logo = await saveLogoFile(logoFile, software.slug);
+      software.logo = logoFile ? await saveLogoFile(logoFile, software.slug) : preuploadedLogo;
     } else if (req.body.removeLogo === 'true' && software.logo?.storageKey) {
       const prevStorage = getStorageAdapter(software.logo.storageProvider);
       await prevStorage.deleteFile(software.logo.storageKey).catch(() => {});
@@ -374,7 +437,11 @@ router.post('/:id/versions', requireAdmin, uploadVersionBinary, async (req, res,
       return res.status(404).json({ error: 'Software not found.' });
     }
 
-    if (!req.file) {
+    const preuploadedFile = !req.file
+      ? await resolvePreuploadedMeta(req.body.uploadedFile, 'releases/')
+      : null;
+
+    if (!req.file && !preuploadedFile) {
       return res.status(400).json({ error: 'Installation file is required.' });
     }
 
@@ -392,7 +459,9 @@ router.post('/:id/versions', requireAdmin, uploadVersionBinary, async (req, res,
       });
     }
 
-    const fileMeta = await saveReleaseBinary(req.file, software.slug, versionNumber);
+    const fileMeta = req.file
+      ? await saveReleaseBinary(req.file, software.slug, versionNumber)
+      : preuploadedFile;
     const platforms = parsePlatforms(req.body.platforms, software.platforms);
     const releaseNotes = String(req.body.releaseNotes || '').trim();
     const makeLatest = req.body.makeLatest !== 'false';
@@ -463,10 +532,16 @@ router.put('/:id/versions/:versionId', requireAdmin, uploadVersionBinary, async 
       }
     }
 
-    if (req.file) {
+    const preuploadedFile = !req.file
+      ? await resolvePreuploadedMeta(req.body.uploadedFile, 'releases/')
+      : null;
+
+    if (req.file || preuploadedFile) {
       const oldStorageKey = version.file?.storageKey;
       const oldProvider = version.file?.storageProvider;
-      version.file = await saveReleaseBinary(req.file, software.slug, version.versionNumber);
+      version.file = req.file
+        ? await saveReleaseBinary(req.file, software.slug, version.versionNumber)
+        : preuploadedFile;
       if (oldStorageKey) {
         const oldStorage = getStorageAdapter(oldProvider);
         await oldStorage.deleteFile(oldStorageKey).catch(() => {});
