@@ -1,15 +1,21 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import multer from 'multer';
 import { env } from '../config/env.js';
 
-const tmpDir = path.join(env.storageLocalDir, 'tmp');
-fs.mkdirSync(tmpDir, { recursive: true });
+function getTmpDir() {
+  if (env.isVercel || env.storageProvider === 's3') {
+    return path.join(os.tmpdir(), 'software-hub-uploads');
+  }
+  return path.join(env.storageLocalDir, 'tmp');
+}
 
 const diskStorage = multer.diskStorage({
   destination: (_req, _file, cb) => {
+    const tmpDir = getTmpDir();
     fs.mkdirSync(tmpDir, { recursive: true });
     cb(null, tmpDir);
   },

@@ -6,14 +6,18 @@ import { env } from './env.js';
 let embeddedServer = null;
 
 export async function connectDatabase() {
+  if (mongoose.connection.readyState === 1) {
+    return;
+  }
+
   mongoose.set('strictQuery', true);
 
   if (env.mongodbUri) {
     try {
       await mongoose.connect(env.mongodbUri, {
-        serverSelectionTimeoutMS: 3000,
+        serverSelectionTimeoutMS: 10000,
       });
-      console.log(`[db] Connected to MongoDB at ${env.mongodbUri}`);
+      console.log('[db] Connected to MongoDB');
       return;
     } catch (err) {
       if (!env.useEmbeddedMongo || env.nodeEnv === 'production') {
