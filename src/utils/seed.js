@@ -55,24 +55,31 @@ export const INITIAL_CATEGORIES = [
 ];
 
 export async function seedDatabase() {
-  const adminCount = await Admin.countDocuments();
-  if (adminCount === 0) {
-    const passwordHash = await Admin.hashPassword(env.adminPassword);
-    await Admin.create({
-      email: env.adminEmail,
-      name: env.adminName,
-      passwordHash,
-    });
-    console.log(`[seed] Created initial admin account: ${env.adminEmail}`);
-  }
+  try {
+    const adminCount = await Admin.countDocuments();
+    if (adminCount === 0) {
+      const passwordHash = await Admin.hashPassword(env.adminPassword);
+      await Admin.create({
+        email: env.adminEmail,
+        name: env.adminName,
+        passwordHash,
+      });
+      console.log(`[seed] Created initial admin account: ${env.adminEmail}`);
+    }
 
-  const categoryCount = await Category.countDocuments();
-  if (categoryCount === 0) {
-    const docs = INITIAL_CATEGORIES.map((cat) => ({
-      ...cat,
-      slug: slugify(cat.name),
-    }));
-    await Category.insertMany(docs);
-    console.log(`[seed] Seeded ${docs.length} default software categories.`);
+    const categoryCount = await Category.countDocuments();
+    if (categoryCount === 0) {
+      const docs = INITIAL_CATEGORIES.map((cat) => ({
+        ...cat,
+        slug: slugify(cat.name),
+      }));
+      await Category.insertMany(docs, { ordered: false });
+      console.log(`[seed] Seeded ${docs.length} default software categories.`);
+    }
+  } catch (err) {
+    // Ignore duplicate key races on concurrent cold starts
+    if (err.code !== 11000) {
+      throw err;
+    }
   }
 }

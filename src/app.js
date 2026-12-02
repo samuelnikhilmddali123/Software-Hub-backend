@@ -13,7 +13,8 @@ import softwareRoutes from './routes/software.js';
 import downloadsRoutes from './routes/downloads.js';
 import statsRoutes from './routes/stats.js';
 
-export function createApp() {
+export function createApp(options = {}) {
+  const { onRequestInit = null, getInitError = null } = options;
   const app = express();
   app.set('trust proxy', 1);
 
@@ -45,6 +46,18 @@ export function createApp() {
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   app.use(cookieParser());
 
+  if (typeof onRequestInit === 'function') {
+    app.use(async (req, _res, next) => {
+      try {
+        await onRequestInit(req);
+        return next();
+      } catch (err) {
+        err.statusCode = err.statusCode || 503;
+        return next(err);
+      }
+    });
+  }
+
   app.get('/', (_req, res) => {
     res.json({
       service: 'Software Hub API',
@@ -54,10 +67,13 @@ export function createApp() {
   });
 
   app.get('/api/health', (_req, res) => {
+    const initError = typeof getInitError === 'function' ? getInitError() : null;
     res.json({
-      ok: true,
+      ok: mongoose.connection.readyState === 1,
       storageProvider: env.storageProvider,
       dbConnected: mongoose.connection.readyState === 1,
+      hasMongoUri: Boolean(env.mongodbUri),
+      initError,
     });
   });
 
